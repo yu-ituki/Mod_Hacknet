@@ -30,6 +30,9 @@ namespace HacknetTabComplete
         private static FieldInfo _fiProgramsList;
         private static MethodInfo _miGetExeList;
         private static MethodInfo _miMoveCursorToEnd;
+        private static MethodInfo _miGetLastKeyboardState;
+        private static MethodInfo _miIsKeyDown;
+        private static object _keysTab;
 
         private static object _lastTerminal;
         private static List<string> _lastCandidates;
@@ -51,6 +54,7 @@ namespace HacknetTabComplete
             Type tPrograms = hacknetAsm.GetType("Hacknet.Programs");
             Type tProgramList = hacknetAsm.GetType("Hacknet.ProgramList");
             Type tTextBox = hacknetAsm.GetType("Hacknet.Gui.TextBox");
+            Type tGuiData = hacknetAsm.GetType("Hacknet.GuiData");
 
             _fiOs = tTerminal.GetField("os", bf);
             _fiCurrentLine = tTerminal.GetField("currentLine", bf);
@@ -75,6 +79,17 @@ namespace HacknetTabComplete
             _fiProgramsList = tProgramList.GetField("programs", bf);
             _miGetExeList = tProgramList.GetMethod("getExeList", bf);
             _miMoveCursorToEnd = tTextBox.GetMethod("moveCursorToEnd", bf);
+            _miGetLastKeyboardState = tGuiData?.GetMethod("getLastKeyboadState", bf);
+            if (_miGetLastKeyboardState != null)
+            {
+                Type tKbState = _miGetLastKeyboardState.ReturnType;
+                _miIsKeyDown = tKbState.GetMethod("IsKeyDown", bf);
+                if (_miIsKeyDown != null)
+                {
+                    Type tKeys = _miIsKeyDown.GetParameters()[0].ParameterType;
+                    _keysTab = Enum.ToObject(tKeys, 9); // Keys.Tab
+                }
+            }
 
             _initialized = true;
         }
@@ -84,6 +99,12 @@ namespace HacknetTabComplete
             if (terminal == null) return;
 
             EnsureInit(terminal.GetType().Assembly);
+
+            // Ignore key-repeat while Tab is held down (1 press = 1 completion)
+            if (WasTabDownLastFrame())
+            {
+                return;
+            }
 
             string currentLine = _fiCurrentLine.GetValue(terminal) as string ?? "";
             if (currentLine.Length == 0)
@@ -314,6 +335,23 @@ namespace HacknetTabComplete
             _lastCandidates = null;
             _lastIndex = -1;
             _lastResultLine = null;
+        }
+
+        private static bool WasTabDownLastFrame()
+        {
+            if (_miGetLastKeyboardState == null || _miIsKeyDown == null || _keysTab == null)
+            {
+                return false;
+            }
+            try
+            {
+                object lastKb = _miGetLastKeyboardState.Invoke(null, null);
+                return lastKb != null && (bool)_miIsKeyDown.Invoke(lastKb, new[] { _keysTab });
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool IsShiftDown()
